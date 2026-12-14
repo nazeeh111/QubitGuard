@@ -17,8 +17,8 @@ jobs:
       MPLCONFIGDIR: /tmp/qubitguard-mpl
       OMP_NUM_THREADS: 2
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.13'
           cache: pip
@@ -37,3 +37,14 @@ jobs:
         run: python scripts/audit_results.py
       - name: Verify installed command
         run: qubitguard --help
+
+      - name: Check both historical shots without scientific imports
+        run: |
+          PYTHONPATH=src python -S -m qubitguard.cli inspect docs/presentation/selected-toggle.json
+          PYTHONPATH=src python -S -m qubitguard.cli inspect docs/presentation/selected-failure.json
+      - name: Verify the displayed shot and paired controls
+        if: runner.os == 'Linux'
+        run: |
+          node --test tests/test_web.mjs
+          python -m pip install --only-binary=:all: playwright==1.65.2
+          python scripts/check_record_browser.py
