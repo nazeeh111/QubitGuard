@@ -2,7 +2,7 @@
 
 **Same detector history. Different logical predictions.** In a deliberately selected simulated shot, all three recoveries satisfy the same 24 detector bits. Standard matching predicts `0`. Correlated matching and the FrameNet hybrid predict `1`, the simulated truth.
 
-The larger CPU study did not establish a hybrid advantage. At the same nominal noise, the hybrid failed on **706 of 20,000 shared shots**, versus **705** for correlated matching.
+The larger CPU study did not establish a hybrid advantage. At the same nominal noise, the hybrid failed on **706 of 20,000 shared shots**, versus **705** for correlated matching. Switching to the hybrid corrected 82 outcomes and lost 83 on those same shots.
 
 [Replay both examples locally](#run-the-playground) · [Inspect the saved shots](docs/presentation/README.md) · [Study results](docs/results.md)
 
@@ -12,6 +12,20 @@ The larger CPU study did not establish a hybrid advantage. At the same nominal n
 </picture>
 
 FrameNet changes logical class by XORing a closed graph cycle without changing detector parity. [Raw shot JSON](docs/presentation/selected-toggle.json) · [Vector figure](docs/presentation/logical-class.svg)
+
+## Check the two examples with Python alone
+
+From a source checkout, inspect the saved records without installing simulator packages.
+
+```sh
+PYTHONPATH=src python3 -S -m qubitguard.cli inspect docs/presentation/selected-toggle.json
+PYTHONPATH=src python3 -S -m qubitguard.cli inspect docs/presentation/selected-failure.json
+```
+
+The first hybrid changes **three edges** and the logical class, keeping
+all detector bits unchanged. The second example passes every detector
+check even though all three predictions are wrong.
+[Follow the edge-by-edge calculation and compare paired outcomes](docs/shot-checks.md).
 
 ## Run the playground
 
@@ -40,6 +54,8 @@ its included web client, data and checkpoints.
 
 Open **http://127.0.0.1:8917**. The server binds only to loopback. The included
 checkpoints let you simulate and decode immediately; training is optional.
+Use **Save shot** for a data-only copy of the displayed result. Edits to controls apply after the next successful simulation.
+
 The playground opens on **Logical disagreement** (seed 75). Choose **All three fail** (seed 4) to replay the second teaching case. Each button loads the saved settings and freshly simulates the shot. The comparison shows detector parity, each predicted flip and the simulated truth. Use the distance, noise, profile, seed and memory-basis controls to run a custom shot. Step or play
 the detector history; switch between lattice and space-time views and compare
 the three decoder outcomes. A measurement-heavy profile and unseen noise
@@ -75,11 +91,12 @@ Use the same admitted simulator without starting a server or training a model:
 .venv/bin/qubitguard verify --root "$PWD"
 .venv/bin/qubitguard simulate --root "$PWD" --distance 3 \
   --noise 0.007 --seed 75 --profile uniform --basis x --out shot.json
+.venv/bin/qubitguard inspect shot.json --replay --root "$PWD"
 ```
 
 `shot.json` is a data-only `qubitguard.shot/v1` record with the producing software version and the existing simulator response: settings, syndrome, corrections, predictions, certificates, provenance and measured request timings. Exit 0 means the record was produced, even if a decoder's logical outcome failed. Invalid parameters or an existing output path exit 2; existing files are preserved. Omit `--out` to print JSON. The destination's parent must exist. A saved path appears only after the complete JSON has been written. Output files require a destination filesystem that supports hard links.
 
-Repeat the settings in the same pinned simulator environment to reproduce the scientific fields; per-call latency is expected to differ. Seed equality is not promised across implementations, machines or call structures. Neural Z-memory output remains unavailable. A single shot and its timings are teaching/inspection evidence, not a benchmark, error-rate estimate or hardware observation.
+The [inspection command](docs/shot-checks.md) recomputes parity and logical verdicts. Add `--replay` to check scientific fields in a fresh run with the recorded model identity. Replay excludes latency. Keep the original pinned simulator environment where possible. Seeds can produce different shots across implementations, machines and call structures. Neural Z-memory output remains unavailable. A single shot and its timings are teaching/inspection evidence, not a benchmark, error-rate estimate or hardware observation.
 
 A wheel contains the Python package, **not the full source release's web client, configurations, checkpoints or studies**. Keep the corresponding complete source archive and pass its extracted path with `--root` to `serve`, `simulate` and `verify`, including when invoking an installed command elsewhere. `serve` prints its actual root; it does not open a browser. Use `verify` first to check every entry in that root's current unsigned checksum list. This checks consistency, not authentication or a new execution of the original study. `train`, `run`, `evaluate`, `followup`, `latency` and `plot` retain their research-stage behavior; they are not required for this first run.
 

@@ -6,7 +6,8 @@ import torch, stim, pymatching
 from .data import dataset,digest
 from .simulation import Decoder,Setting
 from .statistics import wilson,paired
-from .training import load_model,scores
+from .training import scores
+from .checkpoints import checked_checkpoint
 from .provenance import experiment_signature,validate_config
 
 def prediction(model,bundle,arrays,decoder):
@@ -70,14 +71,12 @@ def evaluate(root,config):
         if {p.stem for p in paths}!=expected: raise ValueError(f'Checkpoint roster differs from experiment configuration at d={distance}')
         loaded=[]
         for path in paths:
-            summary=json.loads(path.with_suffix('.json').read_text())
+            model, bundle, summary, _ = checked_checkpoint(path)
             signature=experiment_signature(config,distance,summary['variant'],summary['seed'],summary['single_noise'])
-            if summary.get('experiment_signature')!=signature or summary.get('checkpoint_sha256')!=digest(path):
+            if summary.get('experiment_signature') != signature or summary['training_config'] != config:
                 raise ValueError(f'Checkpoint provenance differs from evaluation configuration: {path}')
-            model,bundle=load_model(path); name=path.stem
-            if bundle['distance']!=distance or bundle['variant']!=summary['variant']: raise ValueError('Checkpoint bundle metadata mismatch')
-            loaded.append((name,model,bundle))
-            model_meta.append(json.loads(path.with_suffix('.json').read_text()))
+            loaded.append((path.stem, model, bundle))
+            model_meta.append(summary)
         for profile in config['test_profiles']:
             for noise in config['test_noise']:
                 arrays,meta=dataset(root/'data',distance,noise,profile,'test',config['test_shots_per_setting'])
@@ -120,7 +119,10 @@ def refresh_timings(root,config):
     root=Path(root); path=root/'artifacts'/'benchmark.json'; result=json.loads(path.read_text())
     torch.set_num_threads(config.get('threads',4)); loaded={}
     for m in result['models']:
-        loaded[m['name']]=load_model(root/'artifacts'/f'{m["name"]}.pt')
+        model, bundle, summary, _ = checked_checkpoint(root/'artifacts'/f'{m["name"]}.pt')
+        if m != summary or summary["training_config"] != config:
+            raise ValueError(f'Checkpoint differs from the recorded benchmark: {m["name"]}')
+        loaded[m['name']] = (model, bundle)
     for distance in config['distances']:
         for profile in config['test_profiles']:
             for noise in config['test_noise']:

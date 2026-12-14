@@ -21,16 +21,58 @@ def _save_shot(path, text):
               file=sys.stderr)
 
 
+def _simulate(root, settings):
+    if (not (root / 'web/index.html').is_file() or not (root / 'figures').is_dir()
+            or not (root / 'configs/research-v1.yaml').is_file()):
+        raise ValueError("Incomplete source root. Use --root with the full source release.")
+    os.environ['QUBITGUARD_ROOT'] = str(root)
+    from fastapi import HTTPException
+    from pydantic import ValidationError
+    from .server import ShotRequest, simulate_at
+    try:
+        return simulate_at(ShotRequest(**settings), root)
+    except ValidationError as error:
+        issue = error.errors(include_url=False)[0]
+        raise ValueError(f"{'.'.join(map(str,issue['loc']))}: {issue['msg']}") from error
+    except HTTPException as error:
+        raise ValueError(error.detail) from error
+
+
+def _inspect():
+    from .records import read_shot, compare_replay
+
+    parser = argparse.ArgumentParser(prog="qubitguard inspect",
+        description="Check a shot's detector parity and logical outcomes using Python alone.")
+    parser.add_argument("record", type=Path, help="Data-only qubitguard.shot/v1 JSON")
+    parser.add_argument("--replay", action="store_true", help="Also run the simulator and compare scientific fields")
+    parser.add_argument("--root", type=Path, default=Path.cwd(), help="Trusted source release for --replay")
+    args = parser.parse_args(sys.argv[2:])
+    try:
+        record, result = read_shot(args.record)
+        if args.replay:
+            if record["software_version"] != __version__:
+                raise ValueError("Use the recorded software version to replay this shot.")
+            fresh = _simulate(args.root.resolve(), result["settings"])
+            result.update(compare_replay(record["shot"], fresh))
+        print(json.dumps(result, indent=2, allow_nan=False))
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+
+
 def main():
+    if sys.argv[1:2] == ["inspect"]:
+        return _inspect()
     parser=argparse.ArgumentParser(
         prog='qubitguard',
         description='CPU surface-code decoding: inspect a single shot or run an explicit research stage.',
-        epilog='First use: serve or simulate with --root pointing to the complete source release. '
+        epilog='Use qubitguard inspect SHOT.json [--replay] to check a saved shot. '
+               'First use: serve or simulate with --root pointing to the complete source release. '
                'The wheel contains Python code; web/config/checkpoint/study files come from that root. '
                'train, run and followup create experiments. Integrity checks are unsigned consistency checks.',
     )
     parser.add_argument('--version',action='version',version=f'QubitGuard {__version__}')
-    parser.add_argument('command',choices=['simulate','train','evaluate','run','serve','plot','verify','followup','latency'])
+    parser.add_argument('command',choices=['simulate','train','evaluate','run','serve','plot','verify','followup','latency'],
+                        metavar='{inspect,simulate,train,evaluate,run,serve,plot,verify,followup,latency}')
     parser.add_argument('--root',type=Path,default=Path.cwd(),help='Complete source release root, including web, configs and retained artifacts (default: current directory)')
     parser.add_argument('--config',default='configs/research-v1.yaml',help='Research-stage configuration; simulate uses its explicit circuit flags')
     parser.add_argument('--distance',type=int,choices=[3,5,7])
@@ -59,20 +101,16 @@ def main():
             parser.exit(2,'qubitguard: output exists; choose a fresh JSON path.\n')
         if not args.out.parent.is_dir():
             parser.exit(2,'qubitguard: output parent directory does not exist.\n')
-    if args.command in ('serve','simulate'):
+    if args.command == 'serve':
         required=[root/'web/index.html',root/args.config]
         if any(not path.is_file() for path in required) or not (root/'figures').is_dir():
             parser.exit(2,'qubitguard: incomplete source root; use --root with the full source release (web, configs and artifacts).\n')
     if args.command=='simulate':
-        os.environ['QUBITGUARD_ROOT']=str(root)
-        from pydantic import ValidationError
-        from .server import ShotRequest,simulate
         try:
-            request=ShotRequest(distance=args.distance or 3,noise=args.noise,seed=args.seed,profile=args.profile,basis=args.basis)
-        except ValidationError as error:
-            issue=error.errors(include_url=False)[0]
-            parser.exit(2,f"qubitguard: {'.'.join(map(str,issue['loc']))}: {issue['msg']}\n")
-        shot=simulate(request)
+            shot = _simulate(root, dict(distance=args.distance or 3, noise=args.noise,
+                                        seed=args.seed, profile=args.profile, basis=args.basis))
+        except ValueError as error:
+            parser.exit(2, f'qubitguard: {error}\n')
         text=json.dumps({'schema':'qubitguard.shot/v1','software_version':__version__,'shot':shot},indent=2,allow_nan=False)+'\n'
         if args.out is None:
             print(text,end='')

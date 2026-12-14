@@ -3,15 +3,14 @@ from functools import lru_cache
 from pathlib import Path
 import json, os, time, threading
 import numpy as np
-import stim, torch
+import stim, torch, pymatching
 from fastapi import FastAPI,HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel,Field
+from pydantic import BaseModel, ConfigDict, Field
 from typing import Literal
 from .simulation import Setting,Decoder,context_features
-from .training import load_model
-from .data import digest
+from .checkpoints import checked_checkpoint
 from . import __version__
 
 ROOT=Path(os.environ.get('QUBITGUARD_ROOT',Path(__file__).resolve().parents[2])).resolve()
@@ -20,6 +19,7 @@ torch.set_num_threads(4)
 SIMULATION_LOCK=threading.RLock()
 
 class ShotRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
     distance: Literal[3,5,7]=3
     noise: float=Field(default=.007,ge=.0001,le=.03)
     seed: int=Field(default=42,ge=0,le=9007199254740991)
@@ -29,13 +29,6 @@ class ShotRequest(BaseModel):
 @lru_cache(maxsize=24)
 def decoder_for(distance,noise,profile,basis):
     return Decoder(Setting(distance,noise,profile,basis))
-
-@lru_cache(maxsize=8)
-def model_for(distance,mtime):
-    path=ROOT/'artifacts'/f'd{distance}_residual_s17.pt'
-    summary=json.loads(path.with_suffix('.json').read_text())
-    if digest(path)!=summary['checkpoint_sha256']: raise ValueError('Checkpoint integrity check failed')
-    return load_model(path)
 
 @app.get('/api/meta')
 def meta():
@@ -74,11 +67,14 @@ def representative_faults(decoder,error_data):
 
 @app.post('/api/simulate')
 def simulate(req: ShotRequest):
+    return simulate_at(req, ROOT)
+
+def simulate_at(req: ShotRequest, root: Path):
     # PyMatching keeps mutable decode workspace. Serialize shared cached graphs.
     with SIMULATION_LOCK:
-        return _simulate(req)
+        return _simulate(req, root)
 
-def _simulate(req: ShotRequest):
+def _simulate(req: ShotRequest, root: Path):
     decoder=decoder_for(req.distance,req.noise,req.profile,req.basis)
     dets,obs,errors=decoder.dem.compile_sampler(seed=req.seed).sample(1,return_errors=True)
     truth=int(obs[0,0]); times={}; preds={}
@@ -86,13 +82,20 @@ def _simulate(req: ShotRequest):
         start=time.perf_counter_ns(); preds[key]=int(decoder.predict(dets,corr)[0]); times[key]=(time.perf_counter_ns()-start)/1000
     standard=decoder.correction(dets[0]); correlated=decoder.correction(dets[0],True)
     cert=dict(standard=decoder.certificate(dets[0],standard,preds['standard']),correlated=decoder.certificate(dets[0],correlated,preds['correlated']),neural=None)
-    checkpoint=ROOT/'artifacts'/f'd{req.distance}_residual_s17.pt'
-    supported=req.basis=='x' and checkpoint.exists() and checkpoint.with_suffix('.json').exists()
+    checkpoint=root/'artifacts'/f'd{req.distance}_residual_s17.pt'
+    supported = req.basis == "x"
+    provenance = dict(stim_version=stim.__version__, circuit_sha256=decoder.circuit_hash,
+                      pymatching_version=pymatching.__version__, numpy_version=np.__version__,
+                      torch_version=str(torch.__version__), checkpoint_sha256=None, summary_sha256=None)
     neural=None; score=None; toggle=None
     model_meta=dict(name='FrameNet residual',supported=supported,parameters=None,training_noise=[.003,.007,.012],trained_basis='x')
     neural_edges=set()
     if supported:
-        model,b=model_for(req.distance,checkpoint.stat().st_mtime_ns)
+        try:
+            model, b, summary, metadata_digest = checked_checkpoint(checkpoint)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        provenance.update(checkpoint_sha256=summary["checkpoint_sha256"], summary_sha256=metadata_digest)
         start=time.perf_counter_ns()
         # Measure actual full prediction dependencies, not cached baselines.
         a=decoder.predict(dets); c=decoder.predict(dets,True)
@@ -102,7 +105,7 @@ def _simulate(req: ShotRequest):
         times['neural_total']=(time.perf_counter_ns()-start)/1000
         neural_edges=standard.symmetric_difference(decoder.logical_loop() if toggle else set())
         cert['neural']=decoder.certificate(dets[0],neural_edges,neural)
-        model_meta.update(parameters=model.parameters_count,threshold=b['threshold'],seed=b['seed'],training_noise=b['train_noise'],score_kind='class-weighted residual sigmoid, uncalibrated',out_of_distribution=req.profile not in b['training_profiles'] or not min(b['train_noise'])<=req.noise<=max(b['train_noise']))
+        model_meta.update(parameters=model.parameters_count,threshold=b['threshold'],seed=b['seed'],training_noise=list(b['train_noise']),score_kind='class-weighted residual sigmoid, uncalibrated',out_of_distribution=req.profile not in b['training_profiles'] or not min(b['train_noise'])<=req.noise<=max(b['train_noise']))
     else: times['neural_total']=None
     if not all(x for x in cert.values() if x is not None): raise HTTPException(500,'Correction consistency check failed')
     coords=decoder.circuit.get_final_qubit_coordinates()
@@ -117,7 +120,7 @@ def _simulate(req: ShotRequest):
                 success=dict(standard=preds['standard']==truth,correlated=preds['correlated']==truth,neural=None if neural is None else neural==truth),
                 certificate=cert,model=model_meta,latency_us=times,
                 trace_note='Sampled circuit-derived detector-error-model mechanisms. Physical fault locations are one Stim explanatory representative, not a unique underlying circuit trajectory. Correction edges are graphlike DEM representatives, not literal physical-qubit paths. Neural correction XORs a verified closed logical graph cycle when its learned logical-frame toggle is 1. Timing excludes sampling, certificates and HTTP; this single request is not a benchmark.',
-                provenance=dict(stim_version=stim.__version__,circuit_sha256=decoder.circuit_hash))
+                provenance=provenance)
 
 @app.get('/')
 def index(): return FileResponse(ROOT/'web'/'index.html')

@@ -16,6 +16,15 @@ The neural column is the declared primary initialization, seed 17.
 | 5 | 789 / 20,000 | 626 / 20,000 | 626 / 20,000 |
 | 7 | 869 / 20,000 | 603 / 20,000 | 603 / 20,000 |
 
+At d3 and p = 0.007, the retained predictions separate into four outcomes.
+
+| Both correct | Hybrid only correct | Correlated only correct | Both wrong |
+|---:|---:|---:|---:|
+| 19,212 | 82 | 83 | 623 |
+
+The [paired comparison](shot-checks.md#compare-like-with-like) counts
+all 165 disagreements. One additional failure is their net effect.
+
 ![Uniform logical error rates with Wilson intervals](../figures/logical-error-uniform.png)
 
 There are no primary neural wins over correlated matching after the declared
