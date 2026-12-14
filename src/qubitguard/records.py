@@ -96,10 +96,27 @@ def inspect_shot(record):
     _require(injected == events and truth == _integer(pred["actual"], 2, "truth"),
              "Sampled mechanisms disagree with detector events or logical truth")
     supported = model["supported"]
-    _require(type(supported) is bool and (not supported or shot["basis"] == "x"), "Wrong neural scope")
+    _require(type(supported) is bool and supported == (shot["basis"] == "x")
+             and model.get("trained_basis") == "x", "Wrong neural scope")
+    if supported:
+        _integer(model.get("seed"), 2**63, "model seed")
+        _require(type(model.get("parameters")) is int and model["parameters"] > 0, "Invalid model size")
+    for key in ("corrections", "certificate", "success"):
+        _require(isinstance(shot[key], dict) and set(shot[key]) == set(DECODERS),
+                 f"Expected only standard, correlated and neural entries in {key}")
+    _require(set(pred) == {*DECODERS, "actual", "neural_probability", "logical_toggle"},
+             "Incomplete or unknown prediction")
+
     provenance = shot["provenance"]
     _require(re.fullmatch("[0-9a-f]{64}", provenance["circuit_sha256"]), "Invalid circuit digest")
-    if RUNTIME_FIELDS.intersection(provenance):
+    current = bool(RUNTIME_FIELDS.intersection(provenance))
+    versions = {"stim_version"}
+    if current:
+        versions.update({"pymatching_version", "torch_version", "numpy_version"})
+    for key in sorted(versions):
+        value = provenance.get(key)
+        _require(isinstance(value, str) and value.strip(), f"Missing or invalid {key}")
+    if current:
         _require(RUNTIME_FIELDS <= provenance.keys(), "Incomplete runtime identity")
         for key in ("checkpoint_sha256", "summary_sha256"):
             value = provenance[key]
@@ -134,6 +151,8 @@ def inspect_shot(record):
     return {"parity_checked": True, "settings": settings, "detectors": n,
             "active_detectors": sorted(events), "simulated_truth": truth, "recoveries": results,
             "reported_checkpoint_sha256": provenance.get("checkpoint_sha256"), "replayed": False,
+            "recorded_identity": "runtime fields present" if current else
+                                 "legacy record without complete runtime or model digests",
             "scope": "Internal XOR and verdict checks only. Graph membership, simulator and model identity "
                      "require a fresh replay. A wrong logical prediction can satisfy all detector bits."}
 

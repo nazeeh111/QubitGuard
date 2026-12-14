@@ -30,6 +30,24 @@ def inspect(browser, url, width):
     _, result = read_shot(action.value.path())
     assert result["settings"]["seed"] == 75 and result["reported_checkpoint_sha256"]
     expect(save).to_be_focused()
+    original = action.value.path().read_bytes()
+    graph = page.locator("#lattice").inner_html()
+    status = page.locator("#replay-status").text_content()
+
+    def incomplete(route):
+        response = route.fetch()
+        shot = response.json()
+        del shot["qubits"]
+        route.fulfill(response=response, json=shot)
+
+    page.route("**/api/simulate", incomplete, times=1)
+    page.locator("#simulate").press("Enter")
+    expect(page.locator("#shot-error")).to_contain_text("qubits")
+    expect(page.locator("#replay-status")).to_have_text(status)
+    assert page.locator("#lattice").inner_html() == graph
+    with page.expect_download() as retry:
+        save.press("Enter")
+    assert retry.value.path().read_bytes() == original
     page.locator("#basis").select_option("z")
     page.locator("#simulate").press("Enter")
     expect(page.locator("#replay-status")).to_contain_text("Seed 99")

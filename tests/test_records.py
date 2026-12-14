@@ -5,6 +5,8 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
+import sys
 
 import pytest
 from fastapi.testclient import TestClient
@@ -22,6 +24,7 @@ def test_original_records_stand_alone_without_relabeling_a_logical_failure():
     original, report = read_shot(TOGGLE)
     assert report["parity_checked"] and not report["replayed"]
     assert report["reported_checkpoint_sha256"] is None
+    assert "legacy" in report["recorded_identity"]
     assert len(report["active_detectors"]) == 6
     assert report["recoveries"]["neural"]["changes_from_standard"] == 3
     assert report["recoveries"]["neural"]["logical_xor"] == 1
@@ -108,10 +111,23 @@ def test_live_pair_substitution_and_same_clock_cache_invalidation(tmp_path, monk
     with TestClient(server.app) as client:
         request = lambda: client.post("/api/simulate", json={"seed":75})
         assert request().json()["provenance"]["checkpoint_sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
-        changed = json.loads(meta.read_bytes())
-        changed["threshold"] = .1
-        meta.write_text(json.dumps(changed))
-        assert request().status_code == 409
+        original_meta = meta.read_bytes()
+        for change in (
+            lambda s: s.update(threshold=.1),
+            lambda s: s["train_provenance"].reverse(),
+            lambda s: s["validation_provenance"].reverse(),
+            lambda s: s.pop("experiment_signature"),
+            lambda s: s["training_config"].update(training_seeds=[29,43]),
+            lambda s: s["train_provenance"][0].update(generator_sha256="0"*64),
+            lambda s: s["validation_provenance"][0].update(seed=4),
+            lambda s: s["validation_provenance"].pop(),
+        ):
+            changed = json.loads(original_meta)
+            change(changed)
+            meta.write_text(json.dumps(changed))
+            assert request().status_code == 409
+        meta.write_bytes(original_meta)
+        assert request().status_code == 200
         for source in ("d3_direct_s17", "d5_residual_s17", "d3_residual_s29", "d3_residual_s17_single"):
             copy(source)
             os.utime(path, ns=(original, original))
@@ -125,3 +141,41 @@ def test_live_pair_substitution_and_same_clock_cache_invalidation(tmp_path, monk
     meta.write_bytes(metadata + b" ")
     with pytest.raises(ValueError, match="release manifest"):
         checked_checkpoint(path)
+
+
+def test_python_only_replay_explains_recovery():
+    run = subprocess.run([sys.executable, "-S", "-m", "qubitguard.cli", "inspect", str(TOGGLE),
+                          "--replay"], env={**os.environ, "PYTHONPATH": str(ROOT / "src")},
+                         cwd=ROOT, capture_output=True, text=True)
+    assert run.returncode == 2 and not run.stdout and "Traceback" not in run.stderr
+    assert "pip install" in run.stderr and "omit --replay" in run.stderr
+
+
+def test_runtime_fields_and_decoder_roster_are_complete():
+    shot = server.simulate_at(server.ShotRequest(seed=75), ROOT)
+    for change in (
+        lambda s: s["provenance"].pop("stim_version"),
+        lambda s: s["provenance"].update(torch_version=None, numpy_version=None, pymatching_version=None),
+        lambda s: s["provenance"].update(numpy_version=" "),
+        lambda s: s["model"].pop("seed"),
+        lambda s: s["model"].update(seed=True),
+        lambda s: s["corrections"].update(extra=[dict(a=2, b=None, logical=1)]),
+        lambda s: s["certificate"].update(other=True),
+        lambda s: s["success"].update(other=True),
+    ):
+        incomplete = deepcopy(shot)
+        change(incomplete)
+        with pytest.raises(ValueError):
+            inspect_shot(dict(schema="qubitguard.shot/v1", software_version=__version__, shot=incomplete))
+
+
+def test_portable_pair_uses_recorded_runtime(monkeypatch):
+    import numpy as np
+    import torch
+    from qubitguard.checkpoints import model_for
+
+    # The Linux CPU wheel and the training wheel can have different version tags.
+    model_for.cache_clear()
+    monkeypatch.setattr(torch, "__version__", "2.14.1+cpu")
+    monkeypatch.setattr(np, "__version__", "2.5.5")
+    checked_checkpoint(ROOT / "artifacts/d3_residual_s17_single.pt")

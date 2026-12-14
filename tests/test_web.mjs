@@ -54,6 +54,36 @@ test('downloads use the displayed shot even after draft changes and a failed ret
   assert.match(get('shot-error').textContent,/seed/);
 });
 
+test('incomplete HTTP successes preserve graph, table and download until a complete retry',async()=>{
+  const {get,pending,saved,ctx}=ui();
+  const failure = JSON.parse(file('docs/presentation/selected-failure.json'));
+  vm.runInContext("render=()=>document.getElementById('lattice').seed=state.shot.seed",ctx);
+  const submit = async shot => {
+    get('seed').value=String(shot.seed);
+    get('noise').value=String(shot.noise);
+    const task=get('simulate').handlers.click();
+    pending.at(-1)(shot);
+    await task;
+    get('save-shot').handlers.click();
+    return saved.at(-1).text();
+  };
+  const before = await submit(selected.shot);
+  const status = get('replay-status').textContent;
+  for (const change of [s=>delete s.qubits, s=>s.detectors.pop(), s=>delete s.injected_errors,
+    s=>s.corrections.neural.push(null), s=>delete s.provenance, s=>delete s.model.seed]) {
+    const broken=structuredClone(failure.shot);
+    change(broken);
+    assert.equal(await submit(broken),before);
+    assert.match(get('shot-error').textContent,/Incomplete simulator response/);
+    assert.equal(get('replay-status').textContent,status);
+    assert.equal(get('lattice').seed,75);
+  }
+  assert.deepEqual(JSON.parse(await submit(failure.shot)),failure);
+  assert.equal(get('lattice').seed,4);
+  assert.match(get('replay-status').textContent,/Seed 4/);
+  assert.equal(get('replay-error').hidden,true);
+});
+
 test('all 42 shared-shot tables reconcile and contradictory pairs are withheld',()=>{
   const {ctx}=ui();
   const pairs=study.comparisons.filter(c=>c.decoder===`d${c.distance}_residual_s17` && c.baseline==='correlated');

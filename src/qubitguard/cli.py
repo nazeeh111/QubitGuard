@@ -26,9 +26,16 @@ def _simulate(root, settings):
             or not (root / 'configs/research-v1.yaml').is_file()):
         raise ValueError("Incomplete source root. Use --root with the full source release.")
     os.environ['QUBITGUARD_ROOT'] = str(root)
-    from fastapi import HTTPException
-    from pydantic import ValidationError
-    from .server import ShotRequest, simulate_at
+    try:
+        from fastapi import HTTPException
+        from pydantic import ValidationError
+        from .server import ShotRequest, simulate_at
+    except ImportError as error:
+        raise ValueError(
+            f"Simulator dependency unavailable ({error.name}). Install the simulator in an isolated "
+            "environment with python -m pip install -r requirements-lock.txt and python -m pip install "
+            "--no-deps -e . from the source root. Run without -S, or omit --replay for offline parity checks."
+        ) from error
     try:
         return simulate_at(ShotRequest(**settings), root)
     except ValidationError as error:

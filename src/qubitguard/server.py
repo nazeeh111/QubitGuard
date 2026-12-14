@@ -15,7 +15,7 @@ from . import __version__
 
 ROOT=Path(os.environ.get('QUBITGUARD_ROOT',Path(__file__).resolve().parents[2])).resolve()
 app=FastAPI(title='QubitGuard local research laboratory',version=__version__)
-torch.set_num_threads(4)
+torch.set_num_threads(min(4, torch.get_num_threads()))
 SIMULATION_LOCK=threading.RLock()
 
 class ShotRequest(BaseModel):

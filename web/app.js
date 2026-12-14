@@ -77,7 +77,45 @@ function saveShot() {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+// Validate every collection used by the graph, table and download before changing
+// the last displayed result. A successful HTTP status can still carry a partial body.
+function checkDisplayShot(shot) {
+  const requirePart = (part, ok) => {
+    if (!ok) throw new Error(`Incomplete simulator response (${part}). Try simulating again.`);
+  };
+  const point = q => q && Number.isSafeInteger(q.id) && Number.isFinite(q.x) && Number.isFinite(q.y);
+  const {distance:d, qubits, detectors, injected_errors:faults, predictions, model, provenance} = shot;
+  requirePart('qubits', shot.rounds === d && Array.isArray(qubits) && qubits.length === 2*d*d-1
+    && qubits.every(q => point(q) && ['data','ancilla'].includes(q.role)));
+  requirePart('detectors', Array.isArray(detectors) && detectors.length === d*(d*d-1)
+    && detectors.every((q,i) => point(q) && q.id === i && typeof q.event === 'boolean'
+      && Number.isInteger(q.t) && q.t >= 0 && q.t <= d));
+  requirePart('mechanisms', Array.isArray(faults) && faults.every(f => f && Array.isArray(f.qubits)
+    && Array.isArray(f.detectors) && [0,1].includes(f.logical)));
+  requirePart('provenance', provenance?.stim_version && provenance.circuit_sha256 && shot.trace_note);
+  requirePart('model', model?.supported === (shot.basis === 'x') && [0,1].includes(predictions?.actual));
+  if (model.supported) {
+    requirePart('residual decision', Number.isSafeInteger(model.seed) && Number.isFinite(model.threshold)
+      && Number.isFinite(predictions.neural_probability) && [0,1].includes(predictions.logical_toggle));
+  }
+  const names = ['standard','correlated','neural'];
+  requirePart('corrections', shot.corrections && Object.keys(shot.corrections).length === names.length);
+  const detector = id => Number.isInteger(id) && id >= 0 && id < detectors.length;
+  for (const name of names) {
+    const edges = shot.corrections[name];
+    const active = name !== 'neural' || model.supported;
+    requirePart(name, Array.isArray(edges) && edges.every(e => e && detector(e.a)
+      && (e.b === null || detector(e.b)) && [0,1].includes(e.logical)));
+    requirePart(name, active
+      ? [0,1].includes(predictions[name]) && typeof shot.success?.[name] === 'boolean'
+        && typeof shot.certificate?.[name] === 'boolean'
+      : !edges.length && predictions[name] === null && shot.success?.[name] === null
+        && shot.certificate?.[name] === null);
+  }
+}
+
 function showShot(shot) {
+  checkDisplayShot(shot);
   state.shot = shot;
   renderComparison(shot, shot);
   state.round = timelineBounds(shot);

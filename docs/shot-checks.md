@@ -35,7 +35,8 @@ A detector error model can have multiple physical explanations.
 
 In the playground, choose **Save shot** after a successful simulation.
 Changing controls leaves the displayed shot and download unchanged until
-the next simulation succeeds. From a complete trusted source installation,
+a complete response arrives. A partial response leaves the previous graph,
+table and download available for another attempt. From a complete trusted source installation,
 supply the file you downloaded or a CLI export.
 
 ```sh
@@ -58,16 +59,30 @@ qubitguard inspect qubitguard-d3-x-seed75.json --replay --root "$PWD"
   A decoder choosing the wrong class is an ordinary result. Neither mode
   changes the file, loads checkpoint paths from JSON or trains a model.
 
+If replay reports a missing simulator dependency, omit `--replay` to check
+the file offline. For simulation, [install the pinned environment](../README.md)
+and run the installed command without Python’s `-S` flag.
+
 Current exports record the circuit digest, simulator, matching, NumPy and
 PyTorch versions and the exact model and training-summary digests for X
 memory. The original v1 examples predate the added provenance. Replay of a
 legacy file reports this limit and the current identity separately. Z memory
-has no neural prediction or checkpoint digest.
+has no neural prediction or checkpoint digest. Both generations require a
+Stim version and the three named recovery entries. Partial runtime fields or
+an additional decoder are refused because their claims cannot be checked.
 
 Before decoding, the implementation reads the checkpoint and training
 summary together. Both must match the release manifest when present.
 It checks the declared name, seed, distance, variant, width, epoch, threshold
-and training noise against the model bundle. The cache uses the actual
+and training noise against the model bundle. With or without a manifest it
+also checks the source and configuration signature, ordered training and
+validation settings, split seeds, shot counts, generator and circuit hashes.
+The original signature used the training runtime. The v1 summary omitted
+a separate NumPy version, so this check tries the release pin (2.5.4) and
+the installed version. It uses the recorded PyTorch version so a local
+CPU build suffix does not invalidate the original signature. Checking a
+portable pair cannot authenticate its source or verify omitted training
+arrays. The cache uses the actual
 content of both files. A mismatch returns HTTP 409. Restore the matching
 pair and check the complete source with `qubitguard verify`. The checksum
 list is unsigned. Use a trusted source tree, including when using
