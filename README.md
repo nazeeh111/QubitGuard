@@ -1,8 +1,21 @@
 # QubitGuard
 
-**Same detector history. Different logical predictions.** In a deliberately selected simulated shot, all three recoveries satisfy the same 24 detector bits. Standard matching predicts `0`. Correlated matching and the FrameNet hybrid predict `1`, the simulated truth.
+**Can a small learned decoder beat correlated matching on simulated surface codes? This CPU study did not show an advantage.**
 
-The larger CPU study did not establish a hybrid advantage. At the same nominal noise, the hybrid failed on **706 of 20,000 shared shots**, versus **705** for correlated matching. Switching to the hybrid corrected 82 outcomes and lost 83 on those same shots.
+The larger CPU study did not establish a hybrid advantage. At the same nominal noise, the hybrid failed on **706 of 20,000 shared shots**, versus **705** for correlated matching. Switching to the hybrid corrected 82 outcomes and lost 83 on those same shots. After adjustment for the 364 primary paired comparisons, the study recommends correlated PyMatching for these measured conditions.
+
+The opening example below is a teaching case, deliberately selected to show *how* the hybrid can change a logical prediction. It is not benchmark evidence.
+
+**Check the saved examples with Python alone (Python 3.11+, no simulator packages):**
+
+```sh
+git clone https://github.com/nazeeh111/QubitGuard.git
+cd QubitGuard
+PYTHONPATH=src python3 -S -m qubitguard.cli inspect docs/presentation/selected-toggle.json
+PYTHONPATH=src python3 -S -m qubitguard.cli inspect docs/presentation/selected-failure.json
+```
+
+**Same detector history. Different logical predictions.** In a deliberately selected simulated shot, all three recoveries satisfy the same 24 detector bits. Standard matching predicts `0`. Correlated matching and the FrameNet hybrid predict `1`, the simulated truth. [Inspect the saved shots](docs/presentation/README.md) · [Study results](docs/results.md)
 
 [Replay both examples locally](#run-the-playground) · [Inspect the saved shots](docs/presentation/README.md) · [Study results](docs/results.md)
 
@@ -22,9 +35,12 @@ PYTHONPATH=src python3 -S -m qubitguard.cli inspect docs/presentation/selected-t
 PYTHONPATH=src python3 -S -m qubitguard.cli inspect docs/presentation/selected-failure.json
 ```
 
-The first hybrid changes **three edges** and the logical class, keeping
-all detector bits unchanged. The second example passes every detector
-check even though all three predictions are wrong.
+The printed JSON names the FrameNet hybrid recovery `neural`. On the seed-75
+shot it recomputes logical flips of 0, 1, and 1 for `standard`, `correlated`,
+and `neural`, with simulated truth 1. That recovery changes **three edges**
+and the logical class, keeping all detector bits unchanged. On the seed-4
+shot all three logical flips are 1 while the simulated truth is 0, and
+`parity_checked` is true.
 [Follow the edge-by-edge calculation and compare paired outcomes](docs/shot-checks.md).
 
 ## Run the playground
@@ -127,7 +143,7 @@ PyMatching is the recommended decoder for these measured conditions.
 
 See the [original release](https://github.com/nazeeh111/QubitGuard/releases/latest), [technical report](docs/technical-report.pdf), its
 [editable text](docs/technical-report.md), [model card](docs/model-card.md),
-[data card](docs/data-card.md), [independent review](docs/review-notes.md),
+[data card](docs/data-card.md), [correctness review](docs/review-notes.md),
 and [primary-source research](docs/research-foundations.md).
 The [original scientific verification record](artifacts/verification.json) records
 35 passing contracts, 322 reconciled result rows and 406 paired comparisons.
@@ -226,7 +242,7 @@ artifacts/       checkpoints, fit histories, benchmark/raw predictions, audits
 data/            reusable samples, exact circuits and detector error models
 figures/         SVG, PNG and PDF scientific figures
 tests/           physics, leakage, provenance, API and statistics contracts
-docs/            report, model/data cards, references and independent review
+docs/            report, model/data cards, references and correctness review
 scripts/         replay, report generation and local launch helpers
 ```
 
